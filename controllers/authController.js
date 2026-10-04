@@ -125,4 +125,30 @@ const login = async(req,res) => {
         });
     }
 }
-module.exports = {signup,login};
+
+//purpose: returns the currently authenticated user's information based on the JWT token provided in the request headers.
+
+const getMe = async(req,res)=>{
+    try{
+        const user = await User.findById(req.user.id).select("-password"); // Exclude the password field from the returned user data.
+
+        if(!user){
+            return res.status(404).json({
+                success:false,
+                message: "User not found",
+            })
+        }
+        res.status(200).json({
+            success:true,
+            user
+        })
+    }
+    catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "Server error",
+        });
+   }
+}
+
+module.exports = {signup,login,getMe};
