@@ -6,13 +6,19 @@ const jwt = require("jsonwebtoken"); // jsonwebtoken is a library used to genera
 
 const signup = async(req,res) => {
     try{
-        const { name,email,password,phone,location} = req.body;
+        const { name,email,password,phone,location,role} = req.body;
 
         //check require fields
         if(!name || !email || !password || !phone || !location){
             return res.status(400).json({
                 success:false,
                 message:"Please provide all required fields"
+            });
+        }
+        if(role && !["USER", "PROVIDER"].includes(role)){
+            return res.status(400).json({
+                success:false,
+                message:"Invalid role"
             });
         }
 
@@ -35,7 +41,7 @@ const signup = async(req,res) => {
             password:hashedPassword,
             phone,
             location,
-            'role':"USER"
+            role:role || "USER"
         });
 
         res.status(201).json({
