@@ -1,10 +1,11 @@
-// Starts the FoodRescue API server and provides its basic health check.
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
 const reservationRoutes = require("./routes/reservationRoutes")
+const adminRoutes = require("./routes/adminRoutes");
 const connectDB = require("./config/db");
 
 connectDB();
@@ -14,6 +15,7 @@ const listingRoutes = require('./routes/listingRoutes');
 
 app.use(cors());
 app.use(express.json());
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 app.get('/api/health', (req, res) => {
   res.json({
@@ -25,6 +27,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use("/api/listings", listingRoutes);
 app.use("/api/reservations",reservationRoutes)
+app.use("/api/admin", adminRoutes);
 
 app.use('/api', (req, res) => {
   res.status(404).json({
@@ -35,7 +38,17 @@ app.use('/api', (req, res) => {
 
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(err.status || 500).json({
+  if (err.name === 'MulterError') {
+    return res.status(400).json({
+      success: false,
+      message: err.code === 'LIMIT_FILE_SIZE'
+        ? 'File too large. Maximum size is 5MB per image.'
+        : err.code === 'LIMIT_FILE_COUNT'
+        ? 'Too many files. Maximum 5 images allowed.'
+        : `Upload error: ${err.message}`,
+    });
+  }
+  res.status(err.status || 400).json({
     success: false,
     message: err.message || 'Internal server error',
   });

@@ -1,15 +1,15 @@
 // handle creating and managing food reservations.
 
+const crypto = require("crypto");
 const Reservation = require("../models/Reservation");
 const FoodListing = require("../models/FoodListing");
 
 const createReservation = async (req, res) => {
     try {
-      console.log("Reservation body:", req.body);
       const { listingId, quantity } = req.body;
       
       //validate input
-      if(!listingId || !quantity){
+      if(!listingId || quantity === undefined || quantity === null){
         return res.status(400).json({
             success: false,
             message: "listingId and quantity are required",
@@ -20,80 +20,150 @@ const createReservation = async (req, res) => {
       if (req.user.role !== "USER") {
         return res.status(403).json({
             success : false,
-            message : "Only users can reserver food",
+            message : "Only users can reserve food",
         });
       }
 
-      // Find the food listing
-      const listing = await FoodListing.findById(listingId);
+      const reserveQty = Number(quantity);
+      if(!Number.isInteger(reserveQty) || reserveQty <= 0){
+        return res.status(400).json({
+            success: false,
+            message: "Quantity must be a positive whole number",
+        });
+      }
 
-      if(!listing){
+      // Check current listing state first to provide helpful error messages
+      const existingListing = await FoodListing.findById(listingId);
+      if(!existingListing){
         return res.status(404).json({
             success : false,
             message: "Food listing not found"
         });
       }
-      // check whether the food is still available 
-      if(
-        listing.status !== "AVAILABLE" || listing.remainingQuantity <= 0
-      ){
+
+      if (existingListing.adminDeactivated) {
+        return res.status(400).json({
+          success: false,
+          message: "This food listing is currently unavailable",
+        });
+      }
+
+      if (existingListing.status === "CANCELLED") {
+        return res.status(400).json({
+            success: false,
+            message: "This food listing has been cancelled",
+        });
+      }
+
+      if (existingListing.status === "COMPLETED") {
+        return res.status(400).json({
+            success: false,
+            message: "This food listing is completed",
+        });
+      }
+
+      if (new Date(existingListing.expiryTime) <= new Date()) {
+        return res.status(400).json({
+            success: false,
+            message: "This food listing has expired and cannot be reserved",
+        });
+      }
+
+      if(existingListing.status !== "AVAILABLE" || existingListing.remainingQuantity <= 0){
         return res.status(400).json({
             success: false,
             message: "Food is no longer available"
         });
       }
 
-      // check requested quantity
-      if(quantity <= 0){
+      if(reserveQty > existingListing.remainingQuantity){
         return res.status(400).json({
             success: false,
-            message: "Quantity must be greater than 0",
-        })
+            message: "Requested quantity is not available",
+        });
       }
-      if(quantity > listing.remainingQuantity){
+
+      // Atomically decrement remainingQuantity to prevent race conditions
+      const updatedListing = await FoodListing.findOneAndUpdate(
+        {
+          _id: listingId,
+          status: "AVAILABLE",
+          adminDeactivated: { $ne: true },
+          remainingQuantity: { $gte: reserveQty },
+          expiryTime: { $gt: new Date() },
+        },
+        {
+          $inc: { remainingQuantity: -reserveQty },
+        },
+        // { new: true }
+        { returnDocument: 'after' }
+      );
+
+      if (!updatedListing) {
         return res.status(400).json({
-                success: false,
-                message: "Requested quantity is not available",
-            });
+          success: false,
+          message: "Requested quantity is not available or listing has expired",
+        });
       }
 
-      //Generate simple pickup code
-      const pickupCode = 
-      "FR-" + Math.random().toString(36).substring(2,8).toUpperCase();
-
-      // decrease remaining quantity
-      listing.remainingQuantity = listing.remainingQuantity - quantity;
-
-      //mark listing fully reserved if nothing remains
-      if (listing.remainingQuantity === 0) {
-            listing.status = "FULLY_RESERVED";
+      if (updatedListing.remainingQuantity === 0) {
+        updatedListing.status = "FULLY_RESERVED";
+        await updatedListing.save();
       }
 
-      await listing.save();
+      // Generate collision-safe pickup code
+      let pickupCode;
+      let isUnique = false;
+      let attempts = 0;
+      while (!isUnique && attempts < 10) {
+        pickupCode = `FR-${crypto.randomInt(36 ** 6).toString(36).padStart(6, "0").toUpperCase()}`;
+        const existing = await Reservation.findOne({ pickupCode });
+        if (!existing) isUnique = true;
+        attempts++;
+      }
+      if (!isUnique) {
+        await FoodListing.findByIdAndUpdate(listingId, {
+          $inc: { remainingQuantity: reserveQty },
+          $set: { status: "AVAILABLE" },
+        });
+        return res.status(500).json({
+          success: false,
+          message: "Unable to generate a unique pickup code. Please try again.",
+        });
+      }
 
-      //create reservation
-      const reservation = await Reservation.create({
-        user: req.user.id,
-        listing:listingId,
-        quantity,
-        pickupCode
-      })
+      // Create reservation with rollback on failure
+      let reservation;
+      try {
+        reservation = await Reservation.create({
+          user: req.user.id,
+          listing: listingId,
+          quantity: reserveQty,
+          pickupCode,
+        });
+      } catch (createError) {
+        // Rollback listing remaining quantity
+        await FoodListing.findByIdAndUpdate(listingId, {
+          $inc: { remainingQuantity: reserveQty },
+          $set: { status: "AVAILABLE" },
+        });
+        throw createError;
+      }
 
       res.status(201).json({
         success: true,
         message: "Food reserved successfully",
         reservation,
-      })
+      });
     }
     catch(error){
         console.error("Create reservation error:", error.message);
 
         res.status(500).json({
             success: false,
-            message: "Server error",
+            message: error.message || "Server error",
         });
-    };
-    
+    }
 }
 
 // Returns all reservations made by the logged in user.
@@ -101,7 +171,10 @@ const getMyReservations = async(req,res) => {
   try{
     const reservation = await Reservation.find({
       user:req.user.id,
-    }).populate("listing") // "Give the actual food listing details instead of only its ID.
+    }).populate({
+      path: "listing",
+      populate: { path: "provider", select: "name phone location" },
+    })
     .sort({createdAt: -1});
 
     res.status(200).json({
@@ -119,6 +192,64 @@ const getMyReservations = async(req,res) => {
     })
   }
 }
+
+// Cancels a user's active reservation and returns its quantity to the listing.
+const cancelReservation = async (req, res) => {
+  try {
+    if (req.user.role !== "USER") {
+      return res.status(403).json({ success: false, message: "Only users can cancel reservations" });
+    }
+
+    const existingReservation = await Reservation.findOne({
+      _id: req.params.reservationId,
+      user: req.user.id,
+    });
+
+    if (!existingReservation) {
+      return res.status(404).json({ success: false, message: "Reservation not found" });
+    }
+
+    if (existingReservation.status === "COLLECTED") {
+      return res.status(400).json({ success: false, message: "Collected reservations cannot be cancelled" });
+    }
+
+    if (existingReservation.status === "CANCELLED") {
+      return res.status(400).json({ success: false, message: "Reservation is already cancelled" });
+    }
+
+    const reservation = await Reservation.findOneAndUpdate(
+      { _id: req.params.reservationId, user: req.user.id, status: "RESERVED" },
+      { $set: { status: "CANCELLED" } },
+      // { new: true }
+      { returnDocument: 'after' }
+    );
+
+    if (!reservation) {
+      return res.status(400).json({ success: false, message: "Active reservation could not be cancelled" });
+    }
+
+    // Restore listing quantity safely:
+    // 1. Do not exceed original quantity
+    // 2. Only restore status to AVAILABLE if listing is not expired and not cancelled
+    const listing = await FoodListing.findById(reservation.listing);
+    if (listing) {
+      const restoredRemaining = Math.min(listing.quantity, listing.remainingQuantity + reservation.quantity);
+      const isExpired = new Date(listing.expiryTime) <= new Date();
+      const isCancelled = listing.status === "CANCELLED";
+
+      listing.remainingQuantity = restoredRemaining;
+      if (!isExpired && !isCancelled && restoredRemaining > 0) {
+        listing.status = "AVAILABLE";
+      }
+      await listing.save();
+    }
+
+    return res.status(200).json({ success: true, message: "Reservation cancelled successfully", reservation });
+  } catch (error) {
+    console.error("Cancel reservation error:", error.message);
+    return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
 // Returns reservations for food listings created by the logged-in provider.
 const getProviderReservations = async(req,res) => {
   try{
@@ -140,7 +271,7 @@ const getProviderReservations = async(req,res) => {
     // find reservations for those listings
     const reservations = await Reservation.find({
       listing: {$in: listingIds},
-    }).populate("listing")
+    }).select("-pickupCode").populate("listing")
     .populate("user", "name email phone")
     .sort({ createdAt: -1 });
 
@@ -163,15 +294,6 @@ const getProviderReservations = async(req,res) => {
 // Verifies a pickup code and marks the reservation as collected.
 const verifyPickup = async(req,res) => {
   try{
-    const {pickupCode} = req.body;
-
-    if(!pickupCode){
-      return res.status(400).json({
-          success: false,
-          message: "Pickup code is required",
-      });
-    }
-
     //only provider can verify pickups
     if (req.user.role !== "PROVIDER") {
         return res.status(403).json({
@@ -180,7 +302,18 @@ const verifyPickup = async(req,res) => {
         });
     }
 
-    //find the reservation using the pickup code
+    const pickupCode = typeof req.body?.pickupCode === "string"
+      ? req.body.pickupCode.trim().toUpperCase()
+      : "";
+
+    if(!pickupCode){
+      return res.status(400).json({
+          success: false,
+          message: "Pickup code is required",
+      });
+    }
+
+    // Find the reservation using the customer-provided code.
     const reservation = await Reservation.findOne({
       pickupCode,
     }).populate("listing");
@@ -193,14 +326,40 @@ const verifyPickup = async(req,res) => {
     }
 
     //check whether the provider owns this food listing
-    if(reservation.listing.provider.toString() !== req.user.id){
+    if(!reservation.listing || reservation.listing.provider.toString() !== req.user.id){
       return res.status(403).json({
         success: false,
         message: "You cannot verify this reservation",
       });
     }
 
+    const storedCode = Buffer.from(reservation.pickupCode, "utf8");
+    const submittedCode = Buffer.from(pickupCode, "utf8");
+    if (
+      storedCode.length !== submittedCode.length ||
+      !crypto.timingSafeEqual(storedCode, submittedCode)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup code",
+      });
+    }
+
     //check reservation status
+    if (reservation.status === "COLLECTED") {
+        return res.status(400).json({
+            success: false,
+            message: "This reservation has already been collected",
+        });
+    }
+
+    if (reservation.status === "CANCELLED") {
+        return res.status(400).json({
+            success: false,
+            message: "This reservation was cancelled and cannot be collected",
+        });
+    }
+
     if (reservation.status !== "RESERVED") {
         return res.status(400).json({
             success: false,
@@ -208,16 +367,51 @@ const verifyPickup = async(req,res) => {
         });
     }
 
-    // Mark reservation as collected
-    reservation.status = "COLLECTED";
+    const listingExpired = !reservation.listing.expiryTime ||
+      new Date(reservation.listing.expiryTime).getTime() <= Date.now();
+    if (
+      listingExpired ||
+      ["CANCELLED", "EXPIRED", "COMPLETED"].includes(reservation.listing.status)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "This reservation has expired or its listing is no longer available for pickup",
+      });
+    }
 
-    await reservation.save();
+    // Atomically transition only a still-reserved pickup to prevent duplicate verification.
+    const collectedReservation = await Reservation.findOneAndUpdate(
+      { _id: reservation._id, pickupCode, status: "RESERVED" },
+      { $set: { status: "COLLECTED", pickupVerifiedAt: new Date() } },
+      // { new: true }
+      { returnDocument: 'after' }
+    ).select("-pickupCode").populate("listing").populate("user", "name email phone");
+
+    if (!collectedReservation) {
+      return res.status(400).json({
+        success: false,
+        message: "Reservation is not available for pickup",
+      });
+    }
+
+    // If remainingQuantity is 0 and all reservations are COLLECTED, mark listing COMPLETED
+    if (reservation.listing) {
+      const activeUncollected = await Reservation.countDocuments({
+        listing: reservation.listing._id,
+        status: "RESERVED",
+      });
+      const listingDoc = await FoodListing.findById(reservation.listing._id);
+      if (listingDoc && listingDoc.remainingQuantity === 0 && activeUncollected === 0) {
+        listingDoc.status = "COMPLETED";
+        await listingDoc.save();
+      }
+    }
 
     res.status(200).json({
         success: true,
         message: "Pickup verified successfully",
-        reservation,
-    })
+        reservation: collectedReservation,
+    });
   }
   catch (error) {
     console.error("Verify pickup error:", error.message);
@@ -232,6 +426,7 @@ const verifyPickup = async(req,res) => {
 module.exports = {
     createReservation,
     getMyReservations,
+    cancelReservation,
     getProviderReservations,
     verifyPickup
 }

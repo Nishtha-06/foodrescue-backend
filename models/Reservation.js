@@ -33,9 +33,18 @@ const reservationSchema = new mongoose.Schema(
             enum: ["RESERVED", "COLLECTED", "CANCELLED"],
             default: "RESERVED",
         },
+
+        pickupVerifiedAt: {
+            type: Date,
+            default: null,
+        },
     },
     {timestamps: true}
 );
+
+reservationSchema.index({ status: 1, createdAt: -1 });
+reservationSchema.index({ user: 1, createdAt: -1 });
+reservationSchema.index({ listing: 1, status: 1 });
 
 const Reservation = mongoose.model("Reservation", reservationSchema);
 

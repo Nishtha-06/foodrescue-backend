@@ -4,18 +4,18 @@ const userSchema = new mongoose.Schema(
     {
         name:{
             type:String,
-            require:true,
+            required:true,
             trim:true
         },
         email:{
             type:String,
-            require:true,
+            required:true,
             trim:true,
             unique:true
         },
         password:{
             type:String,
-            require:true,
+            required:true,
         },
         phone: {
             type: String,
@@ -35,11 +35,19 @@ const userSchema = new mongoose.Schema(
             default: "USER",
         },
 
+        accountStatus: {
+            type: String,
+            enum: ["ACTIVE", "BLOCKED"],
+            default: "ACTIVE",
+        },
+
     },
     {
         timestamps: true,
     }
 );
+
+userSchema.index({ role: 1, createdAt: -1 });
 
 const User = mongoose.model("User", userSchema);
 module.exports = User;

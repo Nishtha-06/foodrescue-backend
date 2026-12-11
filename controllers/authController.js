@@ -4,9 +4,9 @@ const bcrypt = require("bcryptjs"); // bcrypt is a library used to securely hash
 const User = require("../models/User");
 const jwt = require("jsonwebtoken"); // jsonwebtoken is a library used to generate and verify JSON Web Tokens (JWTs) for user authentication.
 
-const signup = async(req,res) => {
+const register = async(req,res,role) => {
     try{
-        const { name,email,password,phone,location,role} = req.body;
+        const { name,email,password,phone,location} = req.body;
 
         //check require fields
         if(!name || !email || !password || !phone || !location){
@@ -15,13 +15,6 @@ const signup = async(req,res) => {
                 message:"Please provide all required fields"
             });
         }
-        if(role && !["USER", "PROVIDER"].includes(role)){
-            return res.status(400).json({
-                success:false,
-                message:"Invalid role"
-            });
-        }
-
         //check wherther email already exists
         const existingUser = await User.findOne({email});
 
@@ -41,12 +34,12 @@ const signup = async(req,res) => {
             password:hashedPassword,
             phone,
             location,
-            role:role || "USER"
+            role
         });
 
         res.status(201).json({
             success:true,
-            message:"User registered successfully",
+            message:"Account registered successfully",
             user:{
                 id:user._id,
                 name:user.name,
@@ -57,7 +50,7 @@ const signup = async(req,res) => {
     }
             
     catch(error){
-        console.error("Error during user registration:", error);
+        console.error("Error during account registration:", error);
         res.status(500).json({
             success:false,
             message:"Internal server error",
@@ -65,6 +58,9 @@ const signup = async(req,res) => {
     }
     
 }
+
+const signup = (req, res) => register(req, res, "USER");
+const signupProvider = (req, res) => register(req, res, "PROVIDER");
 
 const login = async(req,res) => {
     try {
@@ -95,6 +91,13 @@ const login = async(req,res) => {
                 message:"Invalid email or password",
             })
         }
+
+        if (user.accountStatus === "BLOCKED") {
+            return res.status(403).json({
+                success: false,
+                message: "This account has been blocked. Contact FoodRescue support.",
+            });
+        }
         
         //a token that the server gives to the user after successful login.
         const token = jwt.sign(  // jwt.sign() creates a JWT.
@@ -118,6 +121,7 @@ const login = async(req,res) => {
                 name:user.name,
                 email:user.email,
                 role:user.role,
+                accountStatus: user.accountStatus || "ACTIVE",
             },
         });
         
@@ -157,4 +161,4 @@ const getMe = async(req,res)=>{
    }
 }
 
-module.exports = {signup,login,getMe};
+module.exports = {signup,signupProvider,login,getMe};
