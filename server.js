@@ -1,22 +1,24 @@
 const path = require('path');
 const express = require('express');
-const cors = require('cors');
+const cors = require('cors');//Middleware - It allows a frontend running on one port to communicate with a backend running on another port.
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
 const reservationRoutes = require("./routes/reservationRoutes")
 const adminRoutes = require("./routes/adminRoutes");
-const connectDB = require("./config/db");
+const listingRoutes = require('./routes/listingRoutes');
+
+const connectDB = require("./config/db"); //establishes a connection between our Node.js backend and MongoDB.
 
 connectDB();
 const app = express();
 const PORT = process.env.PORT || 5000;
-const listingRoutes = require('./routes/listingRoutes');
 
 app.use(cors());
-app.use(express.json());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(express.json()); //This middleware parses incoming JSON request bodies.
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'))); //Serving uploaded images
 
+//Health-check API
 app.get('/api/health', (req, res) => {
   res.json({
     success: true,

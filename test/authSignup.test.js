@@ -34,7 +34,7 @@ async function assertSignupRole(handler, requestedRole, expectedRole) {
         email: "test@example.com",
         password: "password",
         phone: "1234567890",
-        location: "Bengaluru",
+        location: "Test Location",
         role: requestedRole,
       },
     }, response);

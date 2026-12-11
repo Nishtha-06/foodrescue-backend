@@ -16,7 +16,7 @@ A provider can add food like:
 
 > Fresh Paneer Wraps  
 > 10 portions  
-> Ahmedabad  
+> Provider pickup location
 > Available until 8 PM
 
 The food is saved in our system.
