@@ -1,4 +1,4 @@
-//Images are uploaded to Cloudinary, which returns a URL. 
+//Images are uploaded to Cloudinary, which returns a URL.
 // Your application can use that URL to display the image.
 
 const cloudinary = require("cloudinary").v2;
@@ -40,6 +40,11 @@ if (isCloudinaryConfigured()) {
  */
 const uploadImageBuffer = (buffer, originalname = "image.jpg") => {
   return new Promise((resolve, reject) => { // A Promise represents an operation that will finish in the future.
+
+    if (!isCloudinaryConfigured() && process.env.NODE_ENV === "production") {
+      return reject(new Error("Image storage is not configured."));
+    }
+
     if (isCloudinaryConfigured()) {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
@@ -48,8 +53,13 @@ const uploadImageBuffer = (buffer, originalname = "image.jpg") => {
         },
         (error, result) => {
           if (error) {
-            console.error("Cloudinary upload failed, falling back to local storage:", error.message);
-            // Fall back to local storage if Cloudinary network/credentials failed
+            console.error("Cloudinary upload failed:", error.message);
+
+            if (process.env.NODE_ENV === "production") {
+              return reject(new Error("Image upload failed. Please try again."));
+            }
+
+            // Local development fallback
             saveLocally(buffer, originalname, resolve, reject);
           } else {
             resolve(result.secure_url);

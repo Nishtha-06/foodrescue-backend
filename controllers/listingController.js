@@ -1,5 +1,6 @@
 const FoodListing = require("../models/FoodListing");
 const { uploadImageBuffer } = require("../utils/cloudinary");
+const { notifyListingUnavailable } = require("../utils/notifications");
 
 const createListing = async(req,res) => {
     try{
@@ -443,6 +444,7 @@ const cancelListing = async(req,res) => {
         listing.status = "CANCELLED"
 
         await listing.save();
+        await notifyListingUnavailable(listing, "The provider cancelled this listing.");
 
         return res.status(200).json({
             success: true,

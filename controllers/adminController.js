@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const FoodListing = require("../models/FoodListing");
 const Reservation = require("../models/Reservation");
 const User = require("../models/User");
+const { notifyListingUnavailable } = require("../utils/notifications");
 
 const respondWithError = (error, operation, res) => {
     if (error.statusCode) {
@@ -267,7 +268,8 @@ const getDashboard = async (req, res) => {
             ]);
 
         const reservations = recentReservations.map((reservation) => {
-            const price = reservation.listing?.rescuePrice || 0;
+            const price = reservation.rescuePrice ?? reservation.listing?.rescuePrice ?? 0;
+
             return {
                 ...reservation,
                 unitRescuePrice: price,
@@ -494,11 +496,15 @@ const getProvider = async (req, res) => {
                 ...publicUser(provider),
                 ...(stats[0] || { listingCount: 0, reservationsCount: 0, collectedOrders: 0 }),
                 listings,
-                reservations: reservations.map((reservation) => ({
-                    ...reservation,
-                    unitRescuePrice: reservation.listing?.rescuePrice || 0,
-                    estimatedAmount: (reservation.listing?.rescuePrice || 0) * reservation.quantity,
-                })),
+                reservations: reservations.map((reservation) => {
+                    const price = reservation.rescuePrice ?? reservation.listing?.rescuePrice ?? 0;
+
+                    return {
+                        ...reservation,
+                        unitRescuePrice: price,
+                        estimatedAmount: price * reservation.quantity,
+                    };
+                }),
             },
         });
     } catch (error) {
@@ -614,6 +620,7 @@ const updateListingModeration = async (req, res) => {
         listing.adminDeactivated = !isActive;
         listing.adminDeactivationReason = isActive ? "" : cleanReason;
         await listing.save();
+        if (!isActive) await notifyListingUnavailable(listing, `An administrator made this listing unavailable: ${cleanReason}`);
         return res.status(200).json({
             success: true,
             message: isActive ? "Listing reactivated successfully" : "Listing deactivated successfully",
@@ -730,9 +737,14 @@ const getReservationPipeline = (match, query) => {
     }
     pipeline.push({
         $addFields: {
-            unitRescuePrice: { $ifNull: ["$listing.rescuePrice", 0] },
+            unitRescuePrice: {
+                $ifNull: ["$rescuePrice", { $ifNull: ["$listing.rescuePrice", 0] }],
+            },
             estimatedAmount: {
-                $multiply: ["$quantity", { $ifNull: ["$listing.rescuePrice", 0] }],
+                $multiply: [
+                    "$quantity",
+                    { $ifNull: ["$rescuePrice", { $ifNull: ["$listing.rescuePrice", 0] }] },
+                ],
             },
         },
     });
@@ -795,7 +807,9 @@ const getReservation = async (req, res) => {
         if (!reservation) {
             return res.status(404).json({ success: false, message: "Reservation not found" });
         }
-        const unitRescuePrice = reservation.listing?.rescuePrice || 0;
+        const unitRescuePrice =
+            reservation.rescuePrice ?? reservation.listing?.rescuePrice ?? 0;
+
         return res.status(200).json({
             success: true,
             reservation: {
@@ -803,7 +817,7 @@ const getReservation = async (req, res) => {
                 unitRescuePrice,
                 estimatedAmount: unitRescuePrice * reservation.quantity,
             },
-            amountNote: "Reservation amount is estimated using the listing's current rescue price; historical prices are not stored.",
+            amountNote: "Reservation amount uses the saved rescue price at booking time. Older reservations without a saved price use the listing's current rescue price.",
         });
     } catch (error) {
         return respondWithError(error, "Get admin reservation", res);

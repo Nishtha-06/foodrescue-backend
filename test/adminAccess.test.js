@@ -104,6 +104,7 @@ test("account management cannot block the active administrator", async () => {
 
 test("listing deactivation requires a reason and preserves reservation/listing status", async () => {
   const originalFindById = FoodListing.findById;
+  const originalReservationFind = Reservation.find;
   const listing = {
     _id: "507f1f77bcf86cd799439011",
     status: "FULLY_RESERVED",
@@ -112,6 +113,7 @@ test("listing deactivation requires a reason and preserves reservation/listing s
     async save() {},
   };
   FoodListing.findById = async () => listing;
+  Reservation.find = () => ({ select: () => ({ lean: async () => [] }) });
   try {
     const missingReason = makeResponse();
     await updateListingModeration(
@@ -132,6 +134,7 @@ test("listing deactivation requires a reason and preserves reservation/listing s
     assert.equal(listing.status, "FULLY_RESERVED");
   } finally {
     FoodListing.findById = originalFindById;
+    Reservation.find = originalReservationFind;
   }
 });
 

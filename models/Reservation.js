@@ -21,7 +21,11 @@ const reservationSchema = new mongoose.Schema(
             required: true,
             min: 1,
         },
-
+        rescuePrice: {
+            type: Number,
+            required: true,
+            min: 0,
+        },
         pickupCode: {
             type: String,
             required: true,

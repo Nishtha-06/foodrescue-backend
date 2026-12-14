@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const Reservation = require("../models/Reservation");
 const FoodListing = require("../models/FoodListing");
+const { createNotifications } = require("../utils/notifications");
 
 const createReservation = async (req, res) => {
     try {
@@ -95,7 +96,6 @@ const createReservation = async (req, res) => {
         {
           $inc: { remainingQuantity: -reserveQty },
         },
-        // { new: true }
         { returnDocument: 'after' }
       );
 
@@ -139,6 +139,7 @@ const createReservation = async (req, res) => {
           user: req.user.id,
           listing: listingId,
           quantity: reserveQty,
+          rescuePrice: updatedListing.rescuePrice,
           pickupCode,
         });
       } catch (createError) {
@@ -149,6 +150,27 @@ const createReservation = async (req, res) => {
         });
         throw createError;
       }
+
+      await createNotifications([
+        {
+          recipient: req.user.id,
+          title: "Reservation confirmed",
+          message: `Your reservation for ${existingListing.title} is confirmed. Check your reservation details for pickup information.`,
+          type: "RESERVATION_CONFIRMED",
+          relatedReservation: reservation._id,
+          relatedListing: existingListing._id,
+          eventKey: `reservation:${reservation._id}:confirmed:user`,
+        },
+        {
+          recipient: existingListing.provider,
+          title: "New food reservation",
+          message: `A customer reserved ${reserveQty} portion${reserveQty === 1 ? "" : "s"} of ${existingListing.title}.`,
+          type: "RESERVATION_CONFIRMED",
+          relatedReservation: reservation._id,
+          relatedListing: existingListing._id,
+          eventKey: `reservation:${reservation._id}:confirmed:provider`,
+        },
+      ]);
 
       res.status(201).json({
         success: true,
@@ -220,7 +242,6 @@ const cancelReservation = async (req, res) => {
     const reservation = await Reservation.findOneAndUpdate(
       { _id: req.params.reservationId, user: req.user.id, status: "RESERVED" },
       { $set: { status: "CANCELLED" } },
-      // { new: true }
       { returnDocument: 'after' }
     );
 
@@ -243,6 +264,26 @@ const cancelReservation = async (req, res) => {
       }
       await listing.save();
     }
+
+    const cancellationNotifications = [{
+      recipient: req.user.id,
+      title: "Reservation cancelled",
+      message: `Your reservation${listing?.title ? ` for ${listing.title}` : ""} was cancelled.`,
+      type: "RESERVATION_CANCELLED",
+      relatedReservation: reservation._id,
+      relatedListing: listing?._id || reservation.listing,
+      eventKey: `reservation:${reservation._id}:cancelled:user`,
+    }];
+    if (listing?.provider) cancellationNotifications.push({
+      recipient: listing.provider,
+      title: "Reservation cancelled",
+      message: `A customer cancelled a reservation${listing.title ? ` for ${listing.title}` : ""}.`,
+      type: "RESERVATION_CANCELLED",
+      relatedReservation: reservation._id,
+      relatedListing: listing._id,
+      eventKey: `reservation:${reservation._id}:cancelled:provider`,
+    });
+    await createNotifications(cancellationNotifications);
 
     return res.status(200).json({ success: true, message: "Reservation cancelled successfully", reservation });
   } catch (error) {
@@ -406,6 +447,27 @@ const verifyPickup = async(req,res) => {
         await listingDoc.save();
       }
     }
+
+    await createNotifications([
+      {
+        recipient: reservation.user,
+        title: "Pickup confirmed",
+        message: `Your pickup for ${reservation.listing.title} has been confirmed. Thank you for rescuing food.`,
+        type: "RESERVATION_COLLECTED",
+        relatedReservation: reservation._id,
+        relatedListing: reservation.listing._id,
+        eventKey: `reservation:${reservation._id}:collected:user`,
+      },
+      {
+        recipient: req.user.id,
+        title: "Food collection completed",
+        message: `A customer collected ${reservation.listing.title}.`,
+        type: "RESERVATION_COLLECTED",
+        relatedReservation: reservation._id,
+        relatedListing: reservation.listing._id,
+        eventKey: `reservation:${reservation._id}:collected:provider`,
+      },
+    ]);
 
     res.status(200).json({
         success: true,

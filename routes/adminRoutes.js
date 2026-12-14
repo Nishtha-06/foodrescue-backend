@@ -2,6 +2,7 @@ const express = require("express");
 const adminController = require("../controllers/adminController");
 const auth = require("../middleware/auth");
 const requireAdmin = require("../middleware/requireAdmin");
+const reviewController = require("../controllers/reviewController");
 
 const router = express.Router();
 router.use(auth, requireAdmin);
@@ -18,6 +19,10 @@ router.get("/providers/:id", adminController.getProvider);
 router.get("/listings", adminController.listListings);
 router.get("/listings/:id", adminController.getListing);
 router.patch("/listings/:id/moderation", adminController.updateListingModeration);
+
+router.get("/reviews", reviewController.listAdminReviews);
+router.patch("/reviews/:reviewId/moderation", reviewController.moderateReview);
+router.delete("/reviews/:reviewId", reviewController.deleteAdminReview);
 
 router.get("/reservations", adminController.listReservations);
 router.get("/reservations/:id", adminController.getReservation);

@@ -1,3 +1,9 @@
+// Imagine your FoodRescue database is newly created and has no users.
+// - A normal user can register through the signup page.
+// - A Provider can register through the signup page.
+// - But Admin accounts should not be created through public signup because anyone could register as Admin.
+
+// So we create the first Admin directly using a seed script.
 require("dotenv").config();
 
 const bcrypt = require("bcryptjs");

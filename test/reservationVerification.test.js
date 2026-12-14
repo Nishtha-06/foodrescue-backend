@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Reservation = require("../models/Reservation");
 const FoodListing = require("../models/FoodListing");
+const Notification = require("../models/Notification");
 const { verifyPickup } = require("../controllers/reservationController");
 
 const makeQuery = (result) => ({
@@ -32,6 +33,7 @@ const makeHarness = ({ status = "RESERVED", provider = "provider-1", expiryTime 
   const originalFindOneAndUpdate = Reservation.findOneAndUpdate;
   const originalCountDocuments = Reservation.countDocuments;
   const originalFindById = FoodListing.findById;
+  const originalNotificationCreate = Notification.create;
 
   Reservation.findOne = ({ pickupCode }) =>
     makeQuery(pickupCode === reservation.pickupCode
@@ -62,6 +64,7 @@ const makeHarness = ({ status = "RESERVED", provider = "provider-1", expiryTime 
     remainingQuantity: 1,
     async save() {},
   });
+  Notification.create = async (notification) => notification;
 
   return {
     state,
@@ -90,6 +93,7 @@ const makeHarness = ({ status = "RESERVED", provider = "provider-1", expiryTime 
       Reservation.findOneAndUpdate = originalFindOneAndUpdate;
       Reservation.countDocuments = originalCountDocuments;
       FoodListing.findById = originalFindById;
+      Notification.create = originalNotificationCreate;
     },
   };
 };
